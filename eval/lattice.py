@@ -84,6 +84,11 @@ class LatticeConfig:
     tau_uncertain: float = -np.inf  # LLR/token below this -> UNCERTAIN
     lam_trunc: float = -np.inf    # terminate mid-word (INCOMPLETE)
     tau_sub_z: float = np.inf     # RECITER-NORMALISED substitution outlier score
+    # ---- abstention bands (SPEC 4 rule 1: decline to judge rather than accuse)
+    # Evidence between the abstain band and the accuse threshold yields
+    # UNCERTAIN. Set the abstain bound equal to the accuse bound to disable.
+    tau_sub_z_abstain: float = np.inf   # z above this but below tau_sub_z -> UNCERTAIN
+    tau_omit_abstain: float = -np.inf   # absent word with llr above this -> UNCERTAIN
     min_ins_frames: int = 5       # ignore garbage runs shorter than this (100 ms)
     conf_scale: float = 10.0      # logistic scale for confidence
 
@@ -426,6 +431,10 @@ def classify(sig, wi, cfg, llr=None):
       7. otherwise         -> CORRECT
     """
     if not sig["present"].get(wi, False):
+        # The word was skipped. If the evidence for absence is only marginal,
+        # decline to judge rather than accuse the reciter.
+        if llr is not None and llr > cfg.tau_omit_abstain:
+            return UNCERTAIN
         said = sig["garbage"].get(wi) or sig["garbage"].get(wi + 1)
         return SUBSTITUTION if said else OMISSION
     if sig["n_rep"].get(wi, 0) >= 1 and np.isfinite(cfg.lam_rep):
@@ -438,6 +447,12 @@ def classify(sig, wi, cfg, llr=None):
     z = sig["sub_z"].get(wi)
     if z is not None and z > cfg.tau_sub_z:
         return SUBSTITUTION
+    # Abstention must be reachable for the class that dominates the false-reject
+    # rate. Previously SUBSTITUTION was decided first and returned immediately,
+    # so no substitution candidate could ever abstain and UNCERTAIN stayed at
+    # exactly 0% no matter how the band was set.
+    if z is not None and z > cfg.tau_sub_z_abstain:
+        return UNCERTAIN
     if llr is not None and llr < cfg.tau_uncertain:
         return UNCERTAIN
     return CORRECT
