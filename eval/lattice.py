@@ -261,6 +261,23 @@ def frozen_spans(path, ids, n_ctc):
 
 
 # ------------------------------------------------------------------- decisions
+def arc_traversals(path, edges):
+    """Count traversals of specific (src, dst) lattice arcs in the decoded path.
+
+    Repetition must be read off the REPEAT ARC, not off runs of label occupancy:
+    CTC interleaves blank states between the characters of a single word, so
+    label-occupancy runs count characters, not repetitions.
+    """
+    out = {}
+    for wi, (src, dst) in edges.items():
+        n = 0
+        for t in range(1, len(path)):
+            if int(path[t - 1]) == src and int(path[t]) == dst:
+                n += 1
+        out[wi] = n
+    return out
+
+
 def _runs(mask):
     """Contiguous True runs as (start, end_exclusive)."""
     out, i, n = [], 0, len(mask)
@@ -290,6 +307,31 @@ def llr_per_word(logp, ids, word_spans, words, stoi, wi):
     return (s_full - s_wo) / n_tok
 
 
+def llr_all(logp, words, stoi):
+    """LLR per token for every word. M+1 Viterbi passes, not 2M.
+
+    Same quantity validated in llr_probe.py: positive means the audio is better
+    explained WITH the word than without it.
+    """
+    base = LatticeConfig()
+    ids, word_spans, _ = e1.build_tokens_v2(words, stoi)
+    if not ids:
+        return {}
+    _, s_full, _ = viterbi(logp, ids, word_spans, base)
+    out = {}
+    for wi, sp in enumerate(word_spans):
+        if sp is None:
+            continue
+        kept = [w for j, w in enumerate(words) if j != wi]
+        ids_wo, spans_wo, _ = e1.build_tokens_v2(kept, stoi)
+        if not ids_wo:
+            continue
+        _, s_wo, _ = viterbi(logp, ids_wo, spans_wo, base)
+        out[wi] = {"total": s_full - s_wo,
+                   "per_token": (s_full - s_wo) / max(1, sp[1] - sp[0])}
+    return out
+
+
 def assess(logp, words, stoi, cfg, qul_prefix="", model_id="", llr_cache=None):
     """Run the lattice and derive one WordResult per target word."""
     ids, word_spans, _ = e1.build_tokens_v2(words, stoi)
@@ -310,6 +352,7 @@ def assess(logp, words, stoi, cfg, qul_prefix="", model_id="", llr_cache=None):
             garb_by_gap.setdefault(g, []).append((a, b))
 
     terminal_state = int(path[-1])
+    reps = arc_traversals(path, tb["rep_edges"])
     results = []
     for wi, sp in enumerate(word_spans):
         key = f"{qul_prefix}{wi + 1}"
@@ -333,17 +376,18 @@ def assess(logp, words, stoi, cfg, qul_prefix="", model_id="", llr_cache=None):
             if b is not None:
                 t0, t1 = b[0] * m1.MS_PER_FRAME, b[1] * m1.MS_PER_FRAME
 
-        llr = None if llr_cache is None else llr_cache.get(wi)
+        rec = None if llr_cache is None else llr_cache.get(wi)
+        llr = None if rec is None else rec["per_token"]
         conf = 0.0 if llr is None else float(1.0 / (1.0 + np.exp(-llr / cfg.conf_scale)))
 
         if not present:
             # skipped. Was something else said there, or nothing at all?
             said = garb_by_gap.get(wi) or garb_by_gap.get(wi + 1)
             status = SUBSTITUTION if said else OMISSION
-        elif len(wruns) >= 2 and np.isfinite(cfg.lam_rep):
+        elif reps.get(wi, 0) >= 1 and np.isfinite(cfg.lam_rep):
             status = REPETITION
-        elif (terminal_state == 2 * l + 1 or
-              (wmask[-1] and len(visits) < (hi - lo))):
+        elif wmask[-1] and len(visits) < (hi - lo):
+            # still inside this word when the audio ran out, with tokens unspoken
             status = INCOMPLETE
         else:
             gap_score = None
