@@ -63,10 +63,19 @@ SEEN_RECITERS = ["Abdul_Basit_Murattal_64kbps", "Abu_Bakr_Ash-Shaatree_128kbps",
                  "Saood_ash-Shuraym_128kbps"]
 UNSEEN_RECITERS = ["Hani_Rifai_192kbps", "Minshawy_Murattal_128kbps"]
 
-OPS = ["delete", "substitute", "repeat", "insert", "truncate", "null"]
+# Truncation is split by CUT POSITION and the word list is stratified by word
+# duration, because a word cut at 25% and a word cut at 75% are different
+# detection problems and short/long words behave differently (accuracy is known
+# to degrade monotonically with word duration).
+TRUNC_FRACS = {"truncate_25": (0.20, 0.30), "truncate_50": (0.45, 0.55),
+               "truncate_75": (0.70, 0.80)}
+OPS = ["delete", "substitute", "repeat", "insert",
+       "truncate_25", "truncate_50", "truncate_75", "null"]
 EXPECTED = {"delete": "OMISSION", "substitute": "SUBSTITUTION",
             "repeat": "REPETITION", "insert": "INSERTION",
-            "truncate": "INCOMPLETE", "null": "CORRECT", "clean": "CORRECT"}
+            "truncate_25": "INCOMPLETE", "truncate_50": "INCOMPLETE",
+            "truncate_75": "INCOMPLETE", "null": "CORRECT", "clean": "CORRECT"}
+SHORT_MS, LONG_MS = 800, 1500
 
 
 def translit_offline(s, a):
@@ -113,12 +122,17 @@ def apply_op(op, audio, segs, wi, rng, donor=None):
     if op == "repeat":
         return _xfade(_xfade(head, body), _xfade(body, tail)), {
             "repeated_ms": round((i1 - i0) / SR * 1000, 1)}
-    if op == "truncate":
-        frac = rng.uniform(0.40, 0.60)
+    if op in TRUNC_FRACS:
+        lo_f, hi_f = TRUNC_FRACS[op]
+        frac = rng.uniform(lo_f, hi_f)
         cut = i0 + int((i1 - i0) * frac)
         if cut <= i0:
             return None
-        return audio[:cut], {"truncated_at_frac": round(frac, 3)}
+        return audio[:cut], {"truncated_at_frac": round(frac, 3),
+                             "cut_band": op,
+                             "word_len_class": ("short" if (sg[3] - sg[2]) < SHORT_MS
+                                                else "long" if (sg[3] - sg[2]) > LONG_MS
+                                                else "mid")}
     if op == "null":
         # identical content, same seam arithmetic as delete/repeat
         return _xfade(_xfade(head, body), tail), {}
@@ -215,7 +229,13 @@ def build_tier(tier, reciters, bench_only, per_op, seed, max_clip_s=15.0):
             cand = [k for k, sg in enumerate(segs) if sg[0] < len(words)]
             if len(cand) < 3:
                 continue
-            wi = cand[rng.randrange(len(cand))]
+            if op in TRUNC_FRACS:
+                want_long = (made % 2 == 1)
+                pref = [k for k in cand
+                        if ((segs[k][3] - segs[k][2]) > LONG_MS) == want_long]
+                wi = (pref if pref else cand)[rng.randrange(len(pref) if pref else len(cand))]
+            else:
+                wi = cand[rng.randrange(len(cand))]
             donor = None
             if op in ("substitute", "insert"):
                 donor = pick_donor(rng, rec, avail[rec][0], (s, a), avail[rec][1])
@@ -264,7 +284,7 @@ def render(item):
         d_rows = load_gt(item["reciter"])[(ds, da)]["segments"]
         d_seg = next(sg for sg in d_rows if sg[0] == dw)
         donor = (d_audio, d_seg, item["meta"]["donor_word"], d)
-    if item["op"] == "truncate":
+    if item["op"] in TRUNC_FRACS:
         frac = item["meta"]["truncated_at_frac"]
         i0, i1 = _ms(segs[wi][2]), _ms(segs[wi][3])
         return audio[:i0 + int((i1 - i0) * frac)], segs, wi

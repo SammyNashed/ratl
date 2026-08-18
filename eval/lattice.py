@@ -82,13 +82,14 @@ class LatticeConfig:
     lam_rep: float = -np.inf      # repetition arc penalty
     garb_pen: float = 0.0         # per-frame garbage penalty (>= 0)
     tau_uncertain: float = -np.inf  # LLR/token below this -> UNCERTAIN
-    tau_sub: float = np.inf       # garbage-minus-word per frame above this -> SUBSTITUTION
+    lam_trunc: float = -np.inf    # terminate mid-word (INCOMPLETE)
+    tau_sub_z: float = np.inf     # RECITER-NORMALISED substitution outlier score
     min_ins_frames: int = 5       # ignore garbage runs shorter than this (100 ms)
     conf_scale: float = 10.0      # logistic scale for confidence
 
     def frozen_equivalent(self):
         return (self.lam_skip == -np.inf and self.lam_ins == -np.inf
-                and self.lam_rep == -np.inf)
+                and self.lam_rep == -np.inf and self.lam_trunc == -np.inf)
 
 
 @dataclass
@@ -238,11 +239,21 @@ def viterbi(logp, ids, word_spans, cfg):
         back[t] = src[ar, arg]
         alpha = best + emit[t]
 
-    ends = [n_ctc - 1, n_ctc - 2] + [tb["gap_state"][tb["n_gaps"] - 1]]
+    # Terminal states, in a FIXED order so ties break deterministically and
+    # identically to the frozen aligner's `S-1 if a[S-1] >= a[S-2] else S-2`.
+    ends = [n_ctc - 1, n_ctc - 2, tb["gap_state"][tb["n_gaps"] - 1]]
     ends = [e for e in ends if 0 <= e < S]
     vals = [alpha[e] for e in ends]
+    if np.isfinite(cfg.lam_trunc):
+        # TRUNCATION ARC: the recitation may stop anywhere, leaving the current
+        # word only partly consumed. Paying lam_trunc buys the right to end in
+        # any earlier CTC state. With lam_trunc = -inf this is unreachable and
+        # the terminal set is exactly the frozen one.
+        for e in range(n_ctc - 2):
+            ends.append(e)
+            vals.append(alpha[e] + cfg.lam_trunc)
     s = ends[int(np.argmax(vals))]
-    total = float(alpha[s])
+    total = float(vals[int(np.argmax(vals))])
 
     path = np.zeros(T, dtype=np.int32)
     for t in range(T - 1, -1, -1):
@@ -332,93 +343,131 @@ def llr_all(logp, words, stoi):
     return out
 
 
-def assess(logp, words, stoi, cfg, qul_prefix="", model_id="", llr_cache=None):
-    """Run the lattice and derive one WordResult per target word."""
+def compute_signals(logp, words, stoi, cfg):
+    """Run the lattice once and record every raw signal, BEFORE any threshold.
+
+    Separated from classification so the reference implementation and the
+    threshold sweep share one source of truth: the sweep caches these signals
+    and calls classify(), it does not reimplement the decision rules.
+    """
     ids, word_spans, _ = e1.build_tokens_v2(words, stoi)
     if not ids:
-        return Assessment(model_id=model_id)
+        return None
     T = logp.shape[0]
     path, _, tb = viterbi(logp, ids, word_spans, cfg)
     n_ctc = tb["n_ctc"]
     lab_spans = frozen_spans(path, ids, n_ctc)
-
-    garb_states = set(tb["gap_state"].values())
-    inv_gap = {v: k for k, v in tb["gap_state"].items()}
-    is_garb = np.array([int(s) in garb_states for s in path])
-    garb_runs = [(a, b, inv_gap[int(path[a])]) for a, b in _runs(is_garb)]
-    garb_by_gap = {}
-    for a, b, g in garb_runs:
-        if b - a >= cfg.min_ins_frames:
-            garb_by_gap.setdefault(g, []).append((a, b))
-
-    terminal_state = int(path[-1])
     reps = arc_traversals(path, tb["rep_edges"])
-    results = []
+
+    gset = set(tb["gap_state"].values())
+    inv = {v: k for k, v in tb["gap_state"].items()}
+    isg = np.array([int(x) in gset for x in path])
+    garb = {}
+    for a, b in _runs(isg):
+        if b - a >= cfg.min_ins_frames:
+            garb.setdefault(inv[int(path[a])], []).append([int(a), int(b)])
+
+    terminal = int(path[-1])
+    cut_word = -1
+    if terminal < n_ctc - 2 and np.isfinite(cfg.lam_trunc):
+        tl = (terminal - 1) // 2 if terminal % 2 == 1 else terminal // 2
+        for wj, spj in enumerate(word_spans):
+            if spj is not None and spj[0] <= tl < spj[1]:
+                cut_word = wj
+                break
+
+    raw_gap, bounds, present = {}, {}, {}
     for wi, sp in enumerate(word_spans):
-        key = f"{qul_prefix}{wi + 1}"
         if sp is None:
-            results.append(WordResult(wi, key, UNCERTAIN, 0.0, None, None))
             continue
         lo, hi = sp
-        visits = [l for l in range(lo, hi) if lab_spans[l] is not None]
-        present = len(visits) > 0
-
-        # occupied frame runs for this word's label states
         wmask = np.zeros(T, dtype=bool)
         for l in range(lo, hi):
             wmask |= (path == 2 * l + 1)
-        wruns = _runs(wmask)
+        rr = _runs(wmask)
+        present[wi] = bool(rr)
+        if rr:
+            a, b = rr[0][0], rr[-1][1]
+            seg = path[a:b]
+            labs = np.array([tb["ext"][x] if x < n_ctc else 0 for x in seg])
+            raw_gap[wi] = float(np.mean(logp[np.arange(a, b)].max(axis=1))
+                                - np.mean(logp[np.arange(a, b), labs]))
+            bd = d3.word_bounds("M2E_edge_spike", word_spans, lab_spans, wi,
+                                len(ids), T)
+            if bd is not None:
+                bounds[wi] = [bd[0] * m1.MS_PER_FRAME, bd[1] * m1.MS_PER_FRAME]
 
-        t0 = t1 = None
-        if wruns:
-            b = d3.word_bounds("M2E_edge_spike", word_spans, lab_spans, wi,
-                               len(ids), T)
-            if b is not None:
-                t0, t1 = b[0] * m1.MS_PER_FRAME, b[1] * m1.MS_PER_FRAME
+    # reciter-normalised substitution outlier score (unit-free, leave-one-out)
+    sub_z = {}
+    if len(raw_gap) >= 3:
+        for wi, v in raw_gap.items():
+            oth = np.array([x for k, x in raw_gap.items() if k != wi])
+            med = float(np.median(oth))
+            mad = float(np.median(np.abs(oth - med))) * 1.4826
+            if mad < 1e-6:
+                mad = float(np.std(oth)) or 1e-6
+            sub_z[wi] = (v - med) / mad
 
+    return {"T": int(T), "n_words": len(word_spans), "cut_word": cut_word,
+            "garbage": garb, "present": present, "n_rep": {k: int(v) for k, v in reps.items()},
+            "raw_gap": raw_gap, "sub_z": sub_z, "bounds": bounds}
+
+
+def classify(sig, wi, cfg, llr=None):
+    """Map recorded signals to one WordStatus. THE decision rule.
+
+    Order is significant and deterministic:
+      1. absent            -> OMISSION, or SUBSTITUTION if something was said there
+      2. repeat arc taken  -> REPETITION
+      3. after the cut     -> OMISSION   (recitation ended before this word)
+      4. at the cut        -> INCOMPLETE
+      5. acoustic outlier  -> SUBSTITUTION  (reciter-normalised)
+      6. low confidence    -> UNCERTAIN
+      7. otherwise         -> CORRECT
+    """
+    if not sig["present"].get(wi, False):
+        said = sig["garbage"].get(wi) or sig["garbage"].get(wi + 1)
+        return SUBSTITUTION if said else OMISSION
+    if sig["n_rep"].get(wi, 0) >= 1 and np.isfinite(cfg.lam_rep):
+        return REPETITION
+    cw = sig["cut_word"]
+    if cw >= 0 and wi > cw:
+        return OMISSION
+    if cw >= 0 and wi == cw:
+        return INCOMPLETE
+    z = sig["sub_z"].get(wi)
+    if z is not None and z > cfg.tau_sub_z:
+        return SUBSTITUTION
+    if llr is not None and llr < cfg.tau_uncertain:
+        return UNCERTAIN
+    return CORRECT
+
+
+def assess(logp, words, stoi, cfg, qul_prefix="", model_id="", llr_cache=None):
+    """Full SPEC 5 Assessment for one utterance."""
+    sig = compute_signals(logp, words, stoi, cfg)
+    if sig is None:
+        return Assessment(model_id=model_id)
+    results = []
+    for wi in range(sig["n_words"]):
         rec = None if llr_cache is None else llr_cache.get(wi)
         llr = None if rec is None else rec["per_token"]
         conf = 0.0 if llr is None else float(1.0 / (1.0 + np.exp(-llr / cfg.conf_scale)))
-
-        if not present:
-            # skipped. Was something else said there, or nothing at all?
-            said = garb_by_gap.get(wi) or garb_by_gap.get(wi + 1)
-            status = SUBSTITUTION if said else OMISSION
-        elif reps.get(wi, 0) >= 1 and np.isfinite(cfg.lam_rep):
-            status = REPETITION
-        elif wmask[-1] and len(visits) < (hi - lo):
-            # still inside this word when the audio ran out, with tokens unspoken
-            status = INCOMPLETE
-        else:
-            gap_score = None
-            if wruns:
-                a, b = wruns[0][0], wruns[-1][1]
-                seg = path[a:b]
-                lab = np.array([tb["ext"][s] if s < n_ctc else 0 for s in seg])
-                word_sc = float(np.mean(logp[np.arange(a, b), lab]))
-                garb_sc = float(np.mean(logp[a:b].max(axis=1)))
-                gap_score = garb_sc - word_sc
-            if gap_score is not None and gap_score > cfg.tau_sub:
-                status = SUBSTITUTION
-            elif llr is not None and llr < cfg.tau_uncertain:
-                status = UNCERTAIN
-            else:
-                status = CORRECT
-
-        results.append(WordResult(wi, key, status, round(conf, 4),
-                                  None if t0 is None else round(t0, 1),
-                                  None if t1 is None else round(t1, 1)))
-
+        status = classify(sig, wi, cfg, llr)
+        b = sig["bounds"].get(wi)
+        results.append(WordResult(wi, f"{qul_prefix}{wi + 1}", status, round(conf, 4),
+                                  None if b is None else round(b[0], 1),
+                                  None if b is None else round(b[1], 1)))
     events = []
-    for g, runs in garb_by_gap.items():
-        if g < len(word_spans) and results[g].status in (OMISSION, SUBSTITUTION):
+    for g, runs in sig["garbage"].items():
+        if g < len(results) and results[g].status in (OMISSION, SUBSTITUTION):
             continue
         for a, b in runs:
             events.append({"type": "INSERTION", "after_word": g - 1,
                            "t_start_ms": round(a * m1.MS_PER_FRAME, 1),
                            "t_end_ms": round(b * m1.MS_PER_FRAME, 1)})
     return Assessment(words=results, events=events,
-                      audio_duration_ms=round(T * m1.MS_PER_FRAME, 1),
+                      audio_duration_ms=round(sig["T"] * m1.MS_PER_FRAME, 1),
                       model_id=model_id)
 
 
