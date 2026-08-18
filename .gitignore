@@ -1,0 +1,26 @@
+# ---- large research artifacts: never in git ----
+spike/.cache/
+spike/models/
+spike/results/*.log
+
+# ---- model weights: distributed by hash, never committed (SPEC 6.3) ----
+models/out/
+*.onnx
+*.pt
+*.npy
+
+# ---- python ----
+.venv/
+__pycache__/
+*.pyc
+
+# ---- jvm / gradle (M2.1+) ----
+.gradle/
+build/
+local.properties
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+
+# ---- os ----
+Thumbs.db
+desktop.ini
