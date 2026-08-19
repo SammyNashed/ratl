@@ -5,19 +5,51 @@
 // needs a separate marker artifact, which forces a network round trip even when
 // the plugin itself is already present locally - unhelpful on a metered link.
 buildscript {
-    repositories { mavenCentral() }
+    repositories {
+        // Scoped to Android artifacts only. Left unscoped, Gradle probes
+        // dl.google.com for Kotlin artifacts too, which on a full-tunnel VPN
+        // turns every build into a series of timeouts.
+        google {
+            content {
+                includeGroupAndSubgroups("com.android")
+                includeGroupAndSubgroups("com.google")
+                includeGroupAndSubgroups("androidx")
+            }
+        }
+        mavenCentral()
+    }
     dependencies {
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.10")
+        // M3: AGP 9.1.1 is already present locally and pairs with Gradle 9.
+        classpath("com.android.tools.build:gradle:9.1.1")
     }
 }
+
+// The JVM modules. ratl-android is deliberately NOT here: it is the only module
+// that may touch the Android SDK, and keeping the split explicit is what makes
+// the checkNoAndroidImports guard meaningful.
+val jvmModules = setOf("ratl-text", "ratl-core", "ratl-acoustic-ort", "ratl-eval")
 
 allprojects {
     group = "ai.ratl"
     version = "1.0.0-SNAPSHOT"
-    repositories { mavenCentral() }
+    repositories {
+        // Scoped to Android artifacts only. Left unscoped, Gradle probes
+        // dl.google.com for Kotlin artifacts too, which on a full-tunnel VPN
+        // turns every build into a series of timeouts.
+        google {
+            content {
+                includeGroupAndSubgroups("com.android")
+                includeGroupAndSubgroups("com.google")
+                includeGroupAndSubgroups("androidx")
+            }
+        }
+        mavenCentral()
+    }
 }
 
 subprojects {
+    if (name !in jvmModules) return@subprojects
     apply(plugin = "org.jetbrains.kotlin.jvm")
 
     // Target Java 17 bytecode (what AGP accepts) while compiling with whatever
