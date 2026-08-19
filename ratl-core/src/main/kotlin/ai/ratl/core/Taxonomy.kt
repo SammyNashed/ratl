@@ -102,7 +102,21 @@ data class SessionConfig(
     val maxSkipWords: Int = 3,
     val emitPartials: Boolean = true,
     val strictness: Strictness = Strictness.BALANCED,
-)
+    /**
+     * Minimum new audio, in milliseconds, before a streaming partial is
+     * recomputed.
+     *
+     * Each recompute decodes the whole buffer, so decoding on every push is
+     * quadratic in both time and allocation. 500 ms is well inside human
+     * reaction time for a progress display and bounds a 15 s recitation to
+     * ~30 decodes instead of one per audio chunk. Set to 0 to decode on every
+     * push - accurate, and measurably expensive.
+     */
+    val partialIntervalMs: Int = 500,
+) {
+    internal val partialIntervalSamples: Int
+        get() = partialIntervalMs * Frames.SAMPLE_RATE / 1000
+}
 
 /** Model provenance, for reproducible claims. SPEC 5.2. */
 data class ModelInfo(

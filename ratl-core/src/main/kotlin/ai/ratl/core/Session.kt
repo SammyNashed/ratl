@@ -39,6 +39,7 @@ class Session internal constructor(
     private var buffer = FloatArray(0)
     private var cursor = 0
     private var lastPartial: PartialAssessment? = null
+    private var decodedAtSamples = 0
 
     /** Words assessed so far; the rest are [WordStatus.PENDING]. SPEC 5.3. */
     fun cursor(): Int = cursor
@@ -63,6 +64,21 @@ class Session internal constructor(
         }
         // One encoder frame is 20 ms; below that there is nothing new to say.
         if (buffer.size < Frames.SAMPLE_RATE / Frames.FPS.toInt()) return emptyPartial()
+
+        // Re-decoding on EVERY push is quadratic: each call decodes the whole
+        // buffer, so 30 pushes of a 15 s recitation means 30 decodes of growing
+        // length. Measured in the Emran integration, that churn drove peak RSS
+        // to 572.9 MB against a 400 MB ceiling.
+        //
+        // Decoding is therefore rate-limited by how much NEW audio has arrived.
+        // This changes only how often a partial is recomputed, never what it
+        // says: finish() always decodes the full buffer, so batch and streaming
+        // still agree exactly.
+        val newSamples = buffer.size - decodedAtSamples
+        if (lastPartial != null && newSamples < config.partialIntervalSamples) {
+            return lastPartial!!
+        }
+        decodedAtSamples = buffer.size
 
         val assessment = decode()
         cursor = assessment.words.count { it.status != WordStatus.PENDING }
@@ -92,6 +108,7 @@ class Session internal constructor(
         buffer = FloatArray(0)
         cursor = 0
         lastPartial = null
+        decodedAtSamples = 0
         if (newTarget != null) {
             target = newTarget
             qulKeys = newQulKeys ?: newTarget.indices.map { (it + 1).toString() }

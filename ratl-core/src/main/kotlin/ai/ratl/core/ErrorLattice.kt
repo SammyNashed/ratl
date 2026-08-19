@@ -193,23 +193,39 @@ object ErrorLattice {
         val S = tb.states
         val nCtc = tb.nCtc
 
-        val emit = Array(T) { t ->
+        // Emission is computed one frame at a time rather than materialised as
+        // a T x S matrix. The full matrix was the single largest allocation in
+        // an assessment and it is pure derived data - every entry is either a
+        // gather from logp or the per-frame maximum. Integration measurement on
+        // the benchmark device showed peak RSS growing sharply with audio
+        // duration; this is the main contributor.
+        val emitRow = DoubleArray(S)
+        fun fillEmit(t: Int) {
             val row = logp[t]
             var best = Double.NEGATIVE_INFINITY
             for (v in row) if (v > best) best = v
-            DoubleArray(S) { s -> if (s < nCtc) row[tb.ext[s]] else best - cfg.garbPen }
+            val garbage = best - cfg.garbPen
+            for (s in 0 until nCtc) emitRow[s] = row[tb.ext[s]]
+            for (s in nCtc until S) emitRow[s] = garbage
         }
 
         var alpha = DoubleArray(S) { NEG }
-        alpha[0] = emit[0][0]
-        if (nCtc > 1) alpha[1] = emit[0][1]
+        fillEmit(0)
+        alpha[0] = emitRow[0]
+        if (nCtc > 1) alpha[1] = emitRow[1]
         if (cfg.lamIns.isFinite()) {
-            for ((_, gs) in tb.gapState) alpha[gs] = cfg.lamIns + emit[0][gs]
+            for ((_, gs) in tb.gapState) alpha[gs] = cfg.lamIns + emitRow[gs]
         }
 
-        val back = Array(T) { IntArray(S) }
+        // Backpointers as one flat ShortArray rather than T separate IntArrays:
+        // halves the bytes and removes T object headers. S is bounded by
+        // 2 * labels + words + 2, far below Short.MAX_VALUE for any passage.
+        require(S <= Short.MAX_VALUE) { "lattice too large for the flat backpointer table: $S" }
+        val back = ShortArray(T * S)
+        var next = DoubleArray(S)
         for (t in 1 until T) {
-            val next = DoubleArray(S)
+            fillEmit(t)
+            val base = t * S
             for (s in 0 until S) {
                 var bestVal = Double.NEGATIVE_INFINITY
                 var bestSrc = s
@@ -221,10 +237,13 @@ object ErrorLattice {
                     val v = alpha[sr[k]] + c
                     if (v > bestVal) { bestVal = v; bestSrc = sr[k] }
                 }
-                back[t][s] = bestSrc
-                next[s] = bestVal + emit[t][s]
+                back[base + s] = bestSrc.toShort()
+                next[s] = bestVal + emitRow[s]
             }
+            // swap the two score buffers instead of allocating a new one each frame
+            val swap = alpha
             alpha = next
+            next = swap
         }
 
         // Terminal candidates in a fixed order so ties resolve identically to
@@ -246,7 +265,7 @@ object ErrorLattice {
         val path = IntArray(T)
         for (t in T - 1 downTo 0) {
             path[t] = s
-            s = back[t][s]
+            s = back[t * S + s].toInt()
         }
         return Decoded(path, total, tb)
     }
