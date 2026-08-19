@@ -28,3 +28,6 @@ desktop.ini
 # ---- gradle build output ----
 .gradle/
 build/
+
+# ---- evaluation PCM + manifests (contain transliterations; SPEC 5.5) ----
+eval/bench_pcm/
