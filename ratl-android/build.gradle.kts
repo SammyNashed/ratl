@@ -28,6 +28,12 @@ android {
     }
     kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
+    androidResources {
+        // The ONNX graph and raw PCM do not compress usefully; leaving them
+        // uncompressed keeps install and first load fast.
+        noCompress += listOf("onnx", "s16")
+    }
+
     packaging {
         // The instrumentation APK carries the model and fixtures; leave them
         // uncompressed so ORT can memory-map rather than inflate them.

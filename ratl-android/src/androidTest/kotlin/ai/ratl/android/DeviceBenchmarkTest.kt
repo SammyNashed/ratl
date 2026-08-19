@@ -33,9 +33,43 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DeviceBenchmarkTest {
 
-    private val root = File("/sdcard/ratl")
-    private val modelDir = File(root, "model")
-    private val pcmDir = File(root, "pcm")
+    // Scoped storage (Android 11+) means an app cannot read /sdcard/ratl even
+    // when adb pushed files there successfully. The app-private external dir is
+    // readable without any permission, so that is the primary location; the
+    // others are kept as fallbacks for older images and for shell-driven runs.
+    private val diagnostics = StringBuilder()
+
+    /**
+     * Fixtures live in the test APK and are extracted to internal storage.
+     *
+     * Pushing them with adb does not work on Android 11+: `adb shell` and the
+     * app see different FUSE views of `Android/data`, so files that adb writes
+     * and can list are invisible to the app process. `/sdcard/ratl` behaves
+     * worse still - it can be stat'd but not listed. Internal storage is the
+     * only location both sides agree on, and bundling the model is also how a
+     * real integrator would ship one.
+     */
+    private val root: File by lazy {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val dest = File(inst.targetContext.filesDir, "ratl")
+        val assets = inst.context.assets
+        for (sub in listOf("model", "pcm")) {
+            File(dest, sub).mkdirs()
+            for (name in assets.list("ratl/$sub").orEmpty()) {
+                val out = File(dest, "$sub/$name")
+                if (out.exists() && out.length() > 0) continue
+                assets.open("ratl/$sub/$name").use { input ->
+                    out.outputStream().use { o -> input.copyTo(o, 1 shl 16) }
+                }
+            }
+        }
+        diagnostics.append("  extracted from APK assets to ").append(dest).append('\n')
+        diagnostics.append("  model=").append(File(dest, "model").list()?.joinToString(","))
+            .append("  pcm=").append(File(dest, "pcm").list()?.size).append('\n')
+        dest
+    }
+    private val modelDir: File get() = File(root, "model")
+    private val pcmDir: File get() = File(root, "pcm")
 
     private fun deviceInfo(): Map<String, String> = linkedMapOf(
         "manufacturer" to android.os.Build.MANUFACTURER,
@@ -99,6 +133,8 @@ class DeviceBenchmarkTest {
         fun say(s: String) { log.append(s).append('\n'); android.util.Log.i("RATL-BENCH", s) }
 
         say("=== DEVICE ===")
+        say("  fixture_root = $root")
+        say(diagnostics.toString().trimEnd())
         deviceInfo().forEach { (k, v) -> say("  $k = $v") }
         say("  total_ram_mb = ${totalRamMb()}")
         say("  thermal_before = ${thermalStatus()}")
