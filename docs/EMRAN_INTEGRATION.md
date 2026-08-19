@@ -161,7 +161,13 @@ the right trade.
 ## Quran-tab feature
 
 `RecitationCheck` is wired into the Surah view, attached to the first ayah of
-each chapter section. Scoped to one ayah deliberately: that is the unit RATL's
+the visible page, in **both** reading modes.
+
+The first attempt wired it only into the continuous-mode branch, which is off
+by default - so the feature shipped, installed, and was invisible. Emran renders
+verses through two separate paths (paged mushaf and continuous), and a feature
+added to one of them does not exist for most users. Anything added to this
+screen needs both call sites. Scoped to one ayah deliberately: that is the unit RATL's
 accuracy was measured on, and a full page is a long recitation to hold in one
 breath.
 
