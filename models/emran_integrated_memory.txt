@@ -1,0 +1,28 @@
+RATL + Emran integrated memory - Redmi Note 12 Pro+ 5G
+date: 2026-08-19T13:20:35Z
+
+=== EMRAN + RATL INTEGRATED MEMORY ===
+  device = Xiaomi 22101316UG
+  soc = MT6877V/TTZA  android = 14
+  package = com.aistudio.imad.salah.tracker
+  1_baseline_rss_mb = 243.6
+     peak_at_baseline_mb = 244.4
+  2_loaded_idle_rss_mb = 326.2
+     model_load_ms = 296
+     delta_load_mb = 82.6
+     assessed 6s -> 8 words, rss now 348.7 MB
+     assessed 12s -> 8 words, rss now 361.3 MB
+     assessed 20s -> 8 words, rss now 513.7 MB
+  3_active_rss_mb = 513.7
+     words = 8  statuses = OMIS,OMIS,OMIS,OMIS,OMIS,OMIS,OMIS,OMIS
+     streaming finished, 8 words, rss 547.7 MB
+
+=== RESULTS ===
+  1 baseline (RATL not loaded)   = 243.6 MB
+  2 loaded, idle                 = 326.2 MB   (+82.6)
+  3 active (batch + streaming)   = 563.9 MB   (+320.2 over baseline)
+  4 PEAK RSS (VmHWM)             = 572.9 MB   ceiling 400
+  after release()                = 586.0 MB
+  RATL incremental (peak-base)   = 329.3 MB
+  G6 headroom                    = -172.9 MB
+  G6 PASS                        = false
