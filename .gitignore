@@ -34,3 +34,6 @@ eval/bench_pcm/
 
 # M3 test fixtures are copied into the APK at build time; not source.
 ratl-android/src/androidTest/assets/
+
+# ---- working notes: for me, not for the public ----
+notes/
