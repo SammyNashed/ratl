@@ -1,5 +1,5 @@
 {
-  "spec_version": "0.3",
+  "spec_version": "0.4",
   "generator": "conformance/generate.py",
   "generated_from": "spike reference modules imported unmodified",
   "seed": 1447,
@@ -23,14 +23,16 @@
     "T0_integer": "exact",
     "T1": 0.001,
     "T2_logits": 0.001,
-    "T2_frame_indices": "exact"
+    "T2_frame_indices": "exact",
+    "T3_status": "exact",
+    "T3_confidence": 0.001
   },
   "tiers_present": [
     "T0",
     "T1",
-    "T2"
+    "T2",
+    "T3"
   ],
-  "T3_status": "DEFERRED to M2.2 - requires the taxonomy lattice, which is not built yet. V1 does not ship without it (SPEC 6.3).",
   "files": [
     {
       "file": "t0_tokenize.json",
@@ -66,6 +68,11 @@
       "file": "t2_decode.json",
       "sha256": "17bdf7ecce3a2c890f10d128503adc70db7e9c311c62c1163a1eeebd05ff95a9",
       "bytes": 8579
+    },
+    {
+      "file": "t3_assessment.json",
+      "sha256": "154a3d1cf73d4705d9c3797eaccc3cae50300d3308972222ea68886b99a44ebb",
+      "bytes": 83248
     }
   ]
 }

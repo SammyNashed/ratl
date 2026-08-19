@@ -62,7 +62,13 @@ class OnnxAcousticModel(
         }
     }
 
+    @Volatile
+    private var closed = false
+
+    /** Idempotent, as Closeable requires: double-close must not throw. */
     override fun close() {
+        if (closed) return
+        closed = true
         session.close()
     }
 
