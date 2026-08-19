@@ -121,3 +121,57 @@ adb logcat -d -s RATL-EMRAN:I
 
 Until it runs, the honest position is: **integrated RAM is unmeasured, and the
 350.7 MB standalone figure is not a substitute for it.**
+
+---
+
+## Installed size — why 24 MB became ~111 MB
+
+Measured on the device:
+
+| Component | Size |
+|---|---|
+| `base.apk` in `/data/app` | 75.3 MB |
+| Extracted model in `files/` | 31.0 MB |
+| ART artifacts (odex/vdex/art) | remainder |
+| **Total reported by the OS** | **~111 MB** |
+
+**The model is stored twice.** Once inside the APK (31 MB, uncompressed so it
+loads fast) and again in `files/`, because `RecitationAssessor` extracts it so
+ONNX Runtime can open it by path. Assets inside an APK are not real files, and
+the ORT Java API takes a path or a byte array — loading 31 MB as a byte array
+would put it on the JVM heap and eat the G6 budget, so extraction is the lesser
+evil.
+
+That duplicate 31 MB is the one avoidable component:
+
+| Strategy | APK | On-device total | Offline on first launch |
+|---|---|---|---|
+| Bundle + extract (current) | 75.3 MB | ~111 MB | yes |
+| Download on first use | ~44 MB | ~80 MB | no — needs one fetch |
+
+**Recommendation for Emran: download on first use.** Emran already requires
+network for verses and prayer times, so the offline-from-first-launch property
+that justifies bundling is not doing much work here, and it saves ~31 MB
+permanently. The switch is a change to `RecitationAssessor.modelDir` only; the
+hash check is already in place and is what makes a download safe.
+
+For an app that must work offline from the very first launch, bundling remains
+the right trade.
+
+## Quran-tab feature
+
+`RecitationCheck` is wired into the Surah view, attached to the first ayah of
+each chapter section. Scoped to one ayah deliberately: that is the unit RATL's
+accuracy was measured on, and a full page is a long recitation to hold in one
+breath.
+
+- `RecitationRecorder` — `AudioRecord` at 16 kHz mono, the exact rate RATL
+  requires, so nothing is resampled. Capture and inference run off the main
+  thread; audio never leaves the device.
+- Words render as chips coloured by status. **`UNCERTAIN` is shown as
+  "unclear", never as a mistake** — RATL abstains rather than accuse, and the UI
+  must not undo that. Since V1 never emits `SUBSTITUTION`, a wrong word also
+  surfaces as "unclear" rather than an invented verdict.
+- While recording, results are labelled "these may still change". Only the
+  result after stopping is settled, per SPEC §5.3.
+- `RECORD_AUDIO` is requested at the point of use.
