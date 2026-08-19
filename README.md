@@ -102,9 +102,36 @@ val finalResult = session.finish()
 
 **Partial results are provisional.** `pushAudio` may revise words it has already reported, because more audio changes the alignment of what came before. Do not render a partial verdict as final.
 
-### You supply the Quran text
+### You supply the Quran text; RATL romanises it
 
-RATL ships the tokenizer and the model vocabulary. It does **not** bundle Quran text, translations or transliterations — your app already has its own text, and this keeps RATL free of third-party text licensing. `Normalizer`/`Tokenizer` accept the text you provide.
+RATL ships the tokenizer, the model vocabulary and an Uthmani→romanisation
+`Normalizer`. It does **not** bundle Quran text, translations or
+transliterations — your app already has its own text, and this keeps RATL free
+of third-party text licensing.
+
+```kotlin
+val words = Normalizer.romanizeVerse(uthmaniAyahText)
+engine.assessWords(pcm, words)
+```
+
+**The Normalizer is a rule-based approximation, and that costs accuracy.**
+Measured against 4,287 reference ayat (33,932 words): exact word agreement
+0.6354, character error rate 0.0788. Some of the residual is not derivable by
+rule — the reference itself writes `mus'taqima` but `nasta'inu` for the same
+pattern.
+
+What matters is the effect on alignment, which was measured end to end:
+
+| Target source | G2 |
+|---|---|
+| reference transliterations | 0.8570 |
+| **Arabic via `Normalizer`** | **0.8504** |
+
+That clears the 0.85 gate **by 0.0004 — one boundary in 2,748.** It is a pass,
+but it is not a comfortable one, and improving the Normalizer is the single
+highest-value contribution available (see the issue tracker). If you already
+hold romanised text matching the training scheme, pass it directly and you get
+the 0.8570 path instead.
 
 ---
 

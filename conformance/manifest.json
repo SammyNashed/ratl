@@ -73,6 +73,11 @@
       "file": "t3_assessment.json",
       "sha256": "154a3d1cf73d4705d9c3797eaccc3cae50300d3308972222ea68886b99a44ebb",
       "bytes": 83248
+    },
+    {
+      "file": "t0_normalizer.json",
+      "sha256": "0868998b250c6a1f32629c7d8e5fa1061c683e723a074809f0d89587298504ba",
+      "bytes": 3355
     }
   ]
 }
