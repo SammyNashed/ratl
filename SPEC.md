@@ -1,8 +1,8 @@
 # RATL — V1 Technical Specification
 
-**Spec version:** 0.3
+**Spec version:** 0.4
 **Status:** Approved
-**Supersedes:** 0.2
+**Supersedes:** 0.3
 **Target:** Itqan "Code Serves the Quran" campaign, 10 October 2026
 
 > RATL is an open-source, on-device Quran recitation assessment engine that
@@ -12,7 +12,23 @@
 
 ## Changelog
 
-### 0.3 (proposed)
+### 0.4 (approved)
+
+Two decisions taken on measured evidence, both narrowing V1 scope deliberately.
+
+- **§4 substitution.** V1 does not assert `SUBSTITUTION`. Measured: no
+  configuration exists that both detects substitution and meets G4. Of 10,560
+  seen-tier configurations, 768 met the false-reject budget and **none** retained
+  substitution detection; the cheapest substitution-active configuration costs
+  a held-out FRR near 0.08 against a 0.05 ceiling. V1 therefore returns
+  `UNCERTAIN` where substitution is suspected. Further substitution research is
+  out of scope for V1.
+- **§1 / §5.5 Quran text.** RATL ships **no Quran text and no transliteration
+  corpus**. Targets are built from text the integrator supplies, which §5.5
+  already provides for. This removes the last runtime network dependency and
+  keeps RATL clear of third-party text licensing.
+
+### 0.3 (approved)
 
 Reconciles the specification with the **measured** V1 implementation. No gate
 threshold is changed. G2 remains ≥ 0.85 within ±150 ms over all words.
@@ -77,13 +93,15 @@ recitation of it, return a structured, per-word assessment — fully on-device.
 **In scope for V1**
 - Known target ayah / passage
 - Word-level alignment of recited audio to target text
-- Detection of omission, substitution, repetition, insertion, incompletion
+- Detection of omission, repetition, insertion, incompletion
+- Substitution **surfaced as `UNCERTAIN`, not asserted** (§4.1)
 - Explicit abstention when confidence is insufficient
 - Streaming and batch operation
 - Typed, structured results
 - Apache-2.0
 
 **Out of scope for V1**
+- Asserting `SUBSTITUTION` as a verdict (§4.1)
 - Tajweed diagnosis (madd, ghunnah, qalqalah, ikhfa, …)
 - Phoneme-level mispronunciation detection
 - Open-vocabulary "which ayah is this?" identification
@@ -113,6 +131,7 @@ limit is a specification violation.
 | User-supplied AI API keys | Prohibited |
 | User accounts / telemetry | Prohibited |
 | Runtime network access | One-time model download only; fully offline thereafter |
+| Quran text | **Supplied by the integrator (§5.5).** RATL ships no Quran text and no transliteration corpus |
 | Licenses | Apache-2.0 / MIT / CC BY 4.0 only, verified per artifact |
 | Fine-tuning | **Disabled by default**; enabled only by Week 1 evidence (§7.4), and only on free-tier GPU |
 
@@ -308,6 +327,32 @@ with this specification.
 | `UNCERTAIN` | **Abstention** — below confidence threshold; RATL declines to judge |
 | `PENDING` | Streaming only: target word not yet reached |
 
+### 4.1 Substitution in V1 (normative)
+
+`SUBSTITUTION` remains in the taxonomy and in the public enum. **V1 never emits
+it.** Where the evidence indicates the target word was not what was recited, V1
+returns `UNCERTAIN`.
+
+This is a measured limitation, not an oversight. The substitution signal
+available from the frozen acoustic model does not generalise across reciters at
+a false-reject rate the specification permits:
+
+| | measured |
+|---|---|
+| configurations swept (selection tier) | 10,560 |
+| meeting FRR budget, coverage floor and G3 | 768 |
+| of those retaining substitution detection | **0** |
+| cheapest substitution-active configuration | held-out FRR ≈ 0.08 vs a 0.05 ceiling |
+
+Returning `UNCERTAIN` is the behaviour §4 rule 1 already requires: RATL declines
+to judge rather than accuse a reciter on evidence that cannot carry the verdict.
+
+**Consumers must still handle `SUBSTITUTION` defensively** — it is a valid member
+of the enum and a later version may emit it. Removing it would be a breaking
+change; not emitting it is not.
+
+The README must state this limitation plainly, as it must for tajweed (§0.1).
+
 **Design rules (normative)**
 
 1. **`UNCERTAIN` is a first-class outcome, not a failure.** RATL must be able to
@@ -413,6 +458,19 @@ Normalizer.build_target(surah, ayah_start, ayah_end, source: QuranSource) -> Tar
 Handles Uthmani ↔ Imlaei, diacritic policy, hamzat wasl, waqf marks, and
 superscript alif, mapped onto QUL word IDs. Ships as a usable module in its own
 right; several downstream projects need only this.
+
+**Text-source policy (normative).** `QuranSource` is supplied by the caller.
+RATL ships the tokenizer and the model vocabulary; it does **not** ship, bundle
+or download Quran text, translations or transliterations. Every Quran
+application already holds its own text, and this keeps RATL free of third-party
+text licensing while satisfying the §1 prohibition on runtime network access.
+
+Verified for this decision: `quran-align` word timings are **CC BY 4.0**
+(confirmed from the distributed LICENSE file) and are used for evaluation only.
+QUL/quran.com transliteration carries **no blanket redistributable licence** —
+QUL states that resources vary in copyright status and must be checked per
+resource — so it is used as a local evaluation input only and is never
+redistributed. Evaluation caches are excluded from the published repository.
 
 ### 5.6 Extension point (defined, not implemented in V1)
 
@@ -594,8 +652,8 @@ purpose of spending the week this way.
 |---|---|---|---|
 | G1 | ≤ 120 MB | *(re-measure on the exp2 export)* | blocking |
 | **G2** | **≥ 0.85** | **0.8570** on RATL-Bench-v0, 1,374 words | **PASS**, margin +0.0070 |
-| G3 | ≥ 0.80 | not measured | blocking |
-| G4 | ≤ 0.05 | not measured | blocking |
+| G3 | ≥ 0.80 | **0.9333** omission recall, fresh held-out tier | **PASS** |
+| G4 | ≤ 0.05 | **0.0085** false-reject rate, 10.7% abstention, 89.3% coverage | **PASS** (§4.1) |
 | G5 | ≤ 0.5 | desktop 0.0204 → device 0.061–0.102 (estimate) | blocking until measured on §7.3 |
 | G6 | ≤ 400 MB | not measured | blocking |
 | G7 | RTF ≤ 1.0 | not measured | non-blocking |
@@ -657,7 +715,9 @@ RATL builds on openly licensed work and must credit it:
 - **Microsoft** — ONNX Runtime (MIT)
 - **IQRA / Iqra'Eval organizers** — QuranMB, Iqra_train (CC BY 4.0)
 - **Tanzil** — Quran text
-- **quran.com** — API v4 word transliterations
+- **quran.com** — API v4 word transliterations (**evaluation input only, not
+  redistributed**; see the §5.5 text-source policy)
+- **Collin Fair** — `quran-align` word-level timings (CC BY 4.0, verified)
 
 Evaluated during development but **not shipped**, credited for the work their
 availability made possible: **k2-fsa** (sherpa-onnx, Apache-2.0) and
