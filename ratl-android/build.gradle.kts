@@ -13,7 +13,9 @@ android {
     compileSdkMinor = 1
 
     defaultConfig {
-        minSdk = 26   // Android 8.0: covers the installed base ORT supports
+        // Android 7.0. ONNX Runtime supports 21+, so RATL takes the lower
+        // bound rather than forcing an integrating app to raise its own minSdk.
+        minSdk = 24
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // ORT ships prebuilt native libraries; RATL authors none. arm64-v8a is
         // the benchmark device and effectively all modern hardware. The other
