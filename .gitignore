@@ -24,3 +24,7 @@ local.properties
 # ---- os ----
 Thumbs.db
 desktop.ini
+
+# ---- gradle build output ----
+.gradle/
+build/
