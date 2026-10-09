@@ -23,8 +23,8 @@ An int8 build exists at 10.75 MB and is **not** what V1 ships. It does not repro
 The model is attached to the tagged GitHub release.
 
 ```
-https://github.com/<owner>/ratl/releases/download/v1.0.0/ratl-align-v1-e2e-fp32.onnx
-https://github.com/<owner>/ratl/releases/download/v1.0.0/vocab.json
+https://github.com/SammyNashed/ratl/releases/download/v1.0.0/ratl-align-v1-e2e-fp32.onnx
+https://github.com/SammyNashed/ratl/releases/download/v1.0.0/vocab.json
 ```
 
 Chosen because it is free with no quota that a small project will reach, needs no account to download, is versioned with the tag it belongs to, and adds no new organisation to trust beyond the one already hosting the source. Hugging Face is a reasonable mirror if bandwidth ever becomes a problem; nothing in RATL depends on which host serves the bytes.

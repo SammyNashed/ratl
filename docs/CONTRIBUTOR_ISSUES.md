@@ -109,3 +109,22 @@ The difference is small and not obviously harmful — it simply is not the froze
 **Definition of done:** either a quantisation that reproduces G2 = 0.8570 exactly, or a gated argument that the int8 variant should be offered as a separate, separately-measured artifact.
 
 **Read first:** `models/verify_onnx_g2.json`.
+
+---
+
+## 10. Improve the Arabic Normalizer (Uthmani → romanisation) `[good first issue] [help wanted]`
+
+Integrators pass Uthmani Arabic through `Normalizer.romanizeVerse`, and that path is measurably weaker than feeding reference transliterations:
+
+| Target source | G2 |
+|---|---|
+| reference transliterations | 0.8570 |
+| Arabic via `Normalizer` | **0.8504** |
+
+0.8504 clears the 0.85 gate by **one boundary in 2,748**. Measured against 4,287 reference ayat (33,932 words), the Normalizer's exact word agreement is 0.6354 and its character error rate 0.0788.
+
+This is the single highest-value contribution available: every app that integrates RATL from Arabic text goes through this code. It is rule-based Kotlin with no ML, so it is approachable without a speech background.
+
+**Definition of done:** a higher exact-word agreement against the reference set, and an end-to-end G2 from the Arabic path that moves toward 0.8570, with the T0 normalizer conformance vectors updated deliberately, not incidentally.
+
+**Start here:** `ratl-text/src/main/kotlin/ai/ratl/text/Normalizer.kt`. Some residual is not derivable by rule (the reference writes `mus'taqima` but `nasta'inu` for the same pattern), so aim for the derivable cases first.
